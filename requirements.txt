@@ -9,3 +9,7 @@ yfinance==1.8.0
 filelock==4.2.8
 pytest==9.2.0
 httpx==0.28.1
+truststore==0.10.5
+langchain-aws==1.10.4
+boto3==1.45.6
+langchain-core==1.9.6
