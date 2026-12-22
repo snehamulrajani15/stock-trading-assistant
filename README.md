@@ -6,8 +6,7 @@ portfolio questions straight from your own data, and it asks for your approval b
 > **Paper trading only.** This is a simulator for a portfolio project. No real orders are
 > placed, the sample portfolio is synthetic, and nothing here is financial advice.
 
-<!-- Demo GIF: record the chat page (quote -> buy -> Approve) and save it as docs/demo.gif -->
-![Demo](docs/demo.gif)
+![Demo: a quote, holdings, and a two-stock buy approved once](docs/demo.gif)
 
 ## What it shows
 
