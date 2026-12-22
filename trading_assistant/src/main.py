@@ -1,19 +1,32 @@
 """FastAPI routes. Run from the project root: uvicorn main:app --app-dir src"""
 from dataclasses import asdict
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
+import openai
+import truststore
+from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from langgraph.types import Command
 from pydantic import BaseModel
 
+truststore.inject_into_ssl()  # use the OS certificate store (works behind TLS-inspecting proxies)
 load_dotenv()  # before any traced or LLM code
 
 import tools  # noqa: E402
 from graph import build_graph  # noqa: E402
 
+STATIC = Path(__file__).parent / "static"
+
 app = FastAPI(title="Stock Trading Assistant (paper trading)")
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(STATIC / "index.html")
 
 
 class ChatRequest(BaseModel):
@@ -36,6 +49,27 @@ def to_response(thread_id: str, state: dict) -> dict:
         return {"status": "pending_approval", "thread_id": thread_id,
                 "summary": state["__interrupt__"][0].value}
     return {"status": "reply", "reply": state["messages"][-1].content}
+
+
+@app.exception_handler(openai.APIConnectionError)
+def llm_unreachable(_request: Request, _exc: openai.APIConnectionError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={
+        "detail": "Can't reach the OpenAI API (connection failed or timed out). "
+                  "Check your network or proxy, then try again."})
+
+
+@app.exception_handler(openai.AuthenticationError)
+def llm_auth(_request: Request, _exc: openai.AuthenticationError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={
+        "detail": "OpenAI rejected the API key. Check OPENAI_API_KEY in .env."})
+
+
+@app.exception_handler(BotoCoreError)
+@app.exception_handler(ClientError)
+def bedrock_failed(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={
+        "detail": f"AWS Bedrock call failed: {exc}. If your SSO session expired, run "
+                  "`aws sso login --profile <your profile>` and try again."})
 
 
 @app.post("/chat")

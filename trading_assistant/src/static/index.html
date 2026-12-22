@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Trading Assistant (paper trading)</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+    --accent: #2457d6; --ok: #137a4b; --bad: #b42318; --user: #e8efff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; align-items: baseline; gap: 12px; }
+  header h1 { font-size: 17px; margin: 0; }
+  header span { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: 1fr 320px; gap: 16px; max-width: 1100px; margin: 16px auto; padding: 0 16px; height: calc(100vh - 90px); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; min-height: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 80%; padding: 9px 13px; border-radius: 10px; white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+  .user { align-self: flex-end; background: var(--user); }
+  .bot { align-self: flex-start; background: #f1f2f4; }
+  .error { align-self: flex-start; color: var(--bad); background: #fdecea; }
+  .approval { align-self: flex-start; border: 1px solid var(--accent); background: #f5f8ff; }
+  .approval b { display: block; margin-bottom: 4px; }
+  .approval .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; }
+  .chips button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; color: var(--text); }
+  form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  input { flex: 1; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  button.primary, button.reject { border: 0; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; color: #fff; background: var(--accent); }
+  button.approve { background: var(--ok); }
+  button.reject { background: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  aside { padding: 16px; overflow-y: auto; }
+  aside h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  td, th { padding: 4px 2px; text-align: right; border-bottom: 1px solid var(--line); }
+  td:first-child, th:first-child { text-align: left; }
+  .totals div { display: flex; justify-content: space-between; padding: 2px 0; }
+  .totals .big { font-weight: 600; font-size: 16px; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 12px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; height: auto; } #log { min-height: 60vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stock Trading Assistant</h1>
+  <span>Paper trading simulator. Not financial advice.</span>
+</header>
+<main>
+  <section class="panel">
+    <div id="log" aria-live="polite"></div>
+    <div class="chips" id="chips"></div>
+    <form id="form">
+      <input id="input" autocomplete="off" placeholder="Ask about prices, your portfolio, or place a trade" aria-label="Message">
+      <button class="primary" id="send">Send</button>
+    </form>
+  </section>
+  <aside class="panel">
+    <h2>Portfolio</h2>
+    <div class="totals" id="totals"></div>
+    <table id="holdings"></table>
+    <p class="note" id="priceNote"></p>
+  </aside>
+</main>
+<script>
+const threadId = crypto.randomUUID();
+const log = document.getElementById("log");
+const input = document.getElementById("input");
+const send = document.getElementById("send");
+const examples = ["What is the price of TSLA?", "What do I own?", "What is my portfolio worth?",
+                  "How am I doing on AAPL?", "Buy 20 AMZN and 10 MSFT"];
+
+const money = n => n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+function add(cls, text) {
+  const el = document.createElement("div");
+  el.className = "msg " + cls;
+  el.textContent = text;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+function busy(on) {
+  send.disabled = input.disabled = on;
+  if (!on) input.focus();
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Request failed (${r.status})`);
+  return r.json();
+}
+
+function show(res) {
+  if (res.status === "reply") {
+    add("bot", res.reply);
+    busy(false);
+    refreshPortfolio();
+    return;
+  }
+  // pending_approval: ask once, then resume the same thread
+  const card = add("approval", "");
+  const title = document.createElement("b");
+  title.textContent = "Approve this order?";
+  const body = document.createElement("div");
+  body.textContent = res.summary;
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  for (const [label, decision, cls] of [["Approve", "yes", "primary approve"], ["Reject", "no", "reject"]]) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.className = cls;
+    b.onclick = () => decide(decision, actions);
+    actions.appendChild(b);
+  }
+  card.append(title, body, actions);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function decide(decision, actions) {
+  actions.querySelectorAll("button").forEach(b => b.disabled = true);
+  add("user", decision === "yes" ? "Approve" : "Reject");
+  try { show(await post("/chat/resume", {thread_id: threadId, decision})); }
+  catch (e) { add("error", e.message); busy(false); }
+}
+
+async function ask(text) {
+  if (!text.trim()) return;
+  add("user", text);
+  input.value = "";
+  busy(true);
+  try { show(await post("/chat", {thread_id: threadId, message: text})); }
+  catch (e) { add("error", e.message); busy(false); }
+}
+
+async function refreshPortfolio() {
+  try {
+    const p = await (await fetch("/portfolio")).json();
+    document.getElementById("totals").innerHTML = "";
+    for (const [k, v, big] of [["Cash", p.cash], ["Holdings", p.market_value], ["Total", p.total_value, true]]) {
+      const row = document.createElement("div");
+      if (big) row.className = "big";
+      row.innerHTML = `<span>${k}</span><span>${money(v)}</span>`;
+      document.getElementById("totals").appendChild(row);
+    }
+    const t = document.getElementById("holdings");
+    t.innerHTML = "<tr><th>Symbol</th><th>Qty</th><th>Avg</th><th>Price</th></tr>";
+    for (const h of p.holdings) {
+      const tr = document.createElement("tr");
+      for (const v of [h.symbol, h.quantity, money(h.avg_cost), money(h.price)]) {
+        const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
+      }
+      t.appendChild(tr);
+    }
+    document.getElementById("priceNote").textContent =
+      p.holdings.some(h => h.price_source !== "live") ? "Some prices are sample prices (live data unavailable)." : "";
+  } catch { /* the panel is optional */ }
+}
+
+document.getElementById("form").onsubmit = e => { e.preventDefault(); ask(input.value); };
+for (const ex of examples) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = ex; b.onclick = () => ask(ex);
+  document.getElementById("chips").appendChild(b);
+}
+add("bot", "Hi! I'm a paper-trading assistant. Ask for a quote, check your portfolio, or place a trade — I'll ask for your approval before anything is traded.");
+refreshPortfolio();
+input.focus();
+</script>
+</body>
+</html>

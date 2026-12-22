@@ -1,4 +1,5 @@
 """LangGraph app: router -> deterministic handler, or tool agent with human approval."""
+import os
 from typing import Annotated, Literal, TypedDict
 
 from langchain.chat_models import init_chat_model
@@ -47,8 +48,30 @@ class State(TypedDict):
     symbol: str | None
 
 
+def make_llm():
+    """The chat model, chosen by LLM_PROVIDER: "openai" (default) or "bedrock".
+
+    Both fail fast (20 s timeout, one retry) so an unreachable provider returns an error
+    instead of looking like a hang.
+    """
+    if os.getenv("LLM_PROVIDER", "openai").strip().lower() == "bedrock":
+        from botocore.config import Config
+        from langchain_aws import ChatBedrockConverse
+
+        return ChatBedrockConverse(
+            model_id=os.getenv("BEDROCK_MODEL", "eu.anthropic.claude-haiku-5-5").strip(),
+            region_name=os.getenv("AWS_REGION", "eu-west-1").strip(),
+            credentials_profile_name=(os.getenv("AWS_PROFILE") or "").strip() or None,
+            temperature=0,
+            max_tokens=1024,
+            config=Config(connect_timeout=10, read_timeout=20, retries={"max_attempts": 2}),
+        )
+    return init_chat_model(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0,
+                           timeout=20, max_retries=1)
+
+
 def build_graph(llm=None):
-    llm = llm or init_chat_model(model="gpt-4o-mini", temperature=0)
+    llm = llm or make_llm()
     agent_llm = llm.bind_tools(tools)
     classifier = llm.with_structured_output(RouterOutput)
 
