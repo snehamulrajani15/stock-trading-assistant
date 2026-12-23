@@ -1,4 +1,5 @@
 """FastAPI routes. Run from the project root: uvicorn main:app --app-dir src"""
+import logging
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
@@ -15,6 +16,7 @@ from pydantic import BaseModel
 
 truststore.inject_into_ssl()  # use the OS certificate store (works behind TLS-inspecting proxies)
 load_dotenv()  # before any traced or LLM code
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:     [%(name)s] %(message)s")
 
 import tools  # noqa: E402
 from graph import build_graph  # noqa: E402

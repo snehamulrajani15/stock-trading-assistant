@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT / "src"))
 os.chdir(ROOT)  # modules read data/ relative to the working directory
 os.environ.setdefault("OPENAI_API_KEY", "test-key")  # never used: the LLM is stubbed
 os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["RISK_PROFILE"] = "moderate"  # set before main.py loads .env, which never overrides
+os.environ["RISK_MODE"] = "warn"
 
 import tools  # noqa: E402
 from graph import RouterOutput, build_graph  # noqa: E402

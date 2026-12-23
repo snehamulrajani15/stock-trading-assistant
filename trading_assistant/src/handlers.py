@@ -1,5 +1,6 @@
 """Deterministic answers for fixed intents. Every number comes from the store or the price provider."""
 import tools
+from guardrails import ADVICE_REPLY
 from market import Quote, UnknownSymbolError
 
 FALLBACK_NOTE = "Note: live prices unavailable, some values use sample prices."
@@ -21,6 +22,24 @@ def quote(symbol: str | None) -> str:
     except UnknownSymbolError as e:
         return str(e)
     return f"{q.symbol}: {q.price:.2f}" + _note({q.symbol: q})
+
+
+def advice(symbol: str | None) -> str:
+    """Decline predictions and recommendations, then give the facts we do know."""
+    reply = ADVICE_REPLY
+    if not symbol:
+        return reply + "\nI can show you current prices, your holdings and how they are performing."
+    try:
+        q = tools.provider.get_quote(symbol)
+    except UnknownSymbolError:
+        return reply
+    facts = [f"{q.symbol} is trading at {q.price:.2f}."]
+    held = tools.store.get_holdings().get(q.symbol)
+    if held:
+        gain = (q.price - held.avg_cost) * held.quantity
+        facts.append(f"You hold {held.quantity} shares at an average cost of {held.avg_cost:.2f} "
+                     f"({gain:+.2f} unrealized).")
+    return reply + "\nHere is what I can tell you: " + " ".join(facts) + _note({q.symbol: q})
 
 
 def holdings() -> str:
