@@ -20,6 +20,14 @@ portfolio questions straight from your own data, and it asks for your approval b
 - **Guardrails in code.** Cash, shares held, positive quantities, known symbols and a
   1,000-share cap per order are checked before the approval and again before writing.
   Prices come only from the market provider; the LLM never supplies a price or a total.
+  A **risk-appetite** check (conservative, moderate or aggressive) flags or blocks trades that
+  are too large, too concentrated in one stock or leave too little cash.
+- **Topic guardrails.** Off-topic questions (the weather) and requests for predictions or
+  advice ("will NVDA go up?") are routed to polite, code-written replies. Every guardrail
+  event is logged and tagged in LangSmith (`guardrail:<kind>`).
+- **Evals.** A labelled router dataset run as a LangSmith experiment, scoring intent
+  accuracy, guardrail recall and false-guardrail rate. See
+  [docs/guardrails-and-evals.md](docs/guardrails-and-evals.md) for how it all works.
 - **Observability.** Every run is traced in LangSmith (router, handler, agent, tool calls).
   <!-- Sample trace: paste a public LangSmith trace link here -->
 
@@ -81,6 +89,11 @@ on Amazon Bedrock instead, with credentials from your AWS profile; set `BEDROCK_
 `AWS_REGION` and `AWS_PROFILE` (see `.env.example`). With an SSO profile, run
 `aws sso login --profile <profile>` first.
 
+### Risk appetite
+
+`RISK_PROFILE` is `conservative`, `moderate` (default) or `aggressive`. `RISK_MODE=warn`
+(default) shows breaches on the approval card; `RISK_MODE=block` rejects the order.
+
 ### Tracing
 
 Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT` in `.env`.
@@ -120,7 +133,14 @@ python -m pytest
 The suite needs no network or API key: it uses the CSV price provider, a temp data
 directory and a stub LLM. It covers the store (holdings, average cost, cash, all-or-nothing
 writes), every guardrail, the router and handlers, the single interrupt for multi-stock
-orders, and the API approval flow (`no` writes nothing, `yes` appends rows).
+orders, the API approval flow (`no` writes nothing, `yes` appends rows) and every guardrail.
+
+The router is measured separately with the real model:
+
+```bash
+cd trading_assistant
+python evals/run_router_eval.py --local   # or without --local to record a LangSmith experiment
+```
 
 ## Data and trade-offs
 
